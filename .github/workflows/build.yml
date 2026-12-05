@@ -36,9 +36,38 @@ jobs:
         with:
           gradle-version: '8.5'
 
+      # FIX: the last failure was "tools/prepare_content.sh: No such file or directory".
+      # The repo was missing project files, so this step now checks for them first
+      # and writes a clear list of anything missing into the log.
+      - name: Check project files
+        id: check
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            missing=0
+            for f in settings.gradle build.gradle gradle.properties \
+                     app/build.gradle app/src/main/AndroidManifest.xml \
+                     app/src/main/java/com/outlaw/movetest/AndroidLauncher.java \
+                     app/src/main/java/com/outlaw/movetest/MoveGame.java \
+                     app/src/main/res/values/strings.xml \
+                     tools/prepare_content.sh tools/prep_glb.py; do
+              if [ -f "$f" ]; then echo "ok       $f"; else echo "MISSING  $f"; missing=1; fi
+            done
+            if [ ! -f app/src/main/assets/player.glb ] && ! ls content/*.glb >/dev/null 2>&1 && ! ls content/*.zip >/dev/null 2>&1; then
+              echo "MISSING  player.glb (put it in app/src/main/assets/ or content/)"; missing=1
+            fi
+            if [ "$missing" = 1 ]; then
+              echo "ERROR: push the WHOLE project folder (keep the folder structure), not just single files."
+              exit 1
+            fi
+          } 2>&1 | tee -a build-log.txt
+
       # (the runner already has the Android SDK, so no separate SDK action is needed)
       - name: Add content + build debug APK
         id: build
+        if: steps.check.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
@@ -48,6 +77,8 @@ jobs:
             echo "ANDROID_HOME=$ANDROID_HOME"
             java -version 2>&1 || true
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" || true
+            chmod +x tools/prepare_content.sh
             bash tools/prepare_content.sh
             gradle :app:assembleDebug --stacktrace --no-daemon
           } 2>&1 | tee -a build-log.txt
